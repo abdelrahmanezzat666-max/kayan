@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: alkayan-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: alkayan
+      POSTGRES_USER: alkayan
+      POSTGRES_PASSWORD: alkayan_password
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - alkayan-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alkayan -d alkayan"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  alkayan-postgres-data:
