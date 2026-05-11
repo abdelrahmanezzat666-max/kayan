@@ -1,0 +1,73 @@
+import type { NextFunction, Request, Response } from "express";
+import { prisma } from "../config/prisma.js";
+import { HttpError } from "../lib/http-error.js";
+import { verifyAccessToken } from "../lib/jwt.js";
+import { hasPermission } from "../lib/permissions.js";
+
+export async function buildUserContext(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: {
+      roles: {
+        include: {
+          role: {
+            include: {
+              permissions: {
+                include: { permission: true }
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  if (!user) {
+    throw new HttpError(401, "Invalid authentication token");
+  }
+
+  const roles = user.roles.map(({ role }) => role.name);
+  const permissions = Array.from(
+    new Set(user.roles.flatMap(({ role }) => role.permissions.map(({ permission }) => permission.name)))
+  );
+
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    roles,
+    permissions
+  };
+}
+
+export async function authenticate(req: Request, _res: Response, next: NextFunction) {
+  try {
+    const header = req.headers.authorization;
+    const token = header?.startsWith("Bearer ") ? header.slice(7) : undefined;
+
+    if (!token) {
+      throw new HttpError(401, "Authentication required");
+    }
+
+    const payload = verifyAccessToken(token);
+    req.user = await buildUserContext(payload.sub);
+    next();
+  } catch (error) {
+    next(error instanceof HttpError ? error : new HttpError(401, "Invalid or expired token"));
+  }
+}
+
+export function requirePermission(...permissions: string[]) {
+  return (req: Request, _res: Response, next: NextFunction) => {
+    if (!req.user) {
+      return next(new HttpError(401, "Authentication required"));
+    }
+
+    const allowed = permissions.length === 0 || permissions.some((permission) => hasPermission(req.user!.permissions, permission));
+    if (!allowed) {
+      return next(new HttpError(403, "You do not have permission to perform this action"));
+    }
+
+    return next();
+  };
+}
